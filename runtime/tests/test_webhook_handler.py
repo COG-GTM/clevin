@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
 
+import anthropic
 import pytest
 from fastapi import HTTPException
+from standardwebhooks import Webhook
 
 from clevin_runtime import claude_webhook_handler as handler
 
@@ -72,5 +76,41 @@ async def test_run_started_event_drains_queue(
     assert response["status"] == "ok"
 
 
-def test_webhook_client_is_reused() -> None:
-    assert handler._webhook_client() is handler._webhook_client()
+def test_verify_webhook_reuses_one_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "whsec_MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="  # noqa: S105
+    monkeypatch.setenv("ANTHROPIC_WEBHOOK_SECRET", secret)
+    real_client = anthropic.Anthropic
+    constructed: list[anthropic.Anthropic] = []
+
+    def counting_client() -> anthropic.Anthropic:
+        client = real_client()
+        constructed.append(client)
+        return client
+
+    monkeypatch.setattr(handler.anthropic, "Anthropic", counting_client)
+    handler._webhook_client.cache_clear()
+    webhook = Webhook(secret)
+
+    for index in range(2):
+        payload = json.dumps(
+            {
+                "type": "event",
+                "id": f"wevt_{index}",
+                "created_at": "2026-01-01T00:00:00Z",
+                "data": {"type": "session.updated", "id": "sesn_test"},
+            }
+        )
+        now = datetime.now(UTC)
+        message_id = f"msg_{index}"
+        headers = {
+            "webhook-id": message_id,
+            "webhook-timestamp": str(int(now.timestamp())),
+            "webhook-signature": webhook.sign(message_id, now, payload),
+        }
+        event = handler._verify_webhook(payload.encode(), headers)
+        assert event.data.type == "session.updated"
+
+    handler._webhook_client.cache_clear()
+    assert len(constructed) == 1
