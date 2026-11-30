@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
+from functools import cache
 from typing import TypedDict
 
 import anthropic
@@ -23,10 +24,15 @@ class WorkResult(TypedDict, total=False):
     error: str
 
 
+@cache
+def _webhook_client() -> anthropic.Anthropic:
+    return anthropic.Anthropic()
+
+
 def _verify_webhook(raw_body: bytes, headers: Mapping[str, str]) -> UnwrapWebhookEvent:
     try:
         payload = raw_body.decode("utf-8")
-        return anthropic.Anthropic().beta.webhooks.unwrap(
+        return _webhook_client().beta.webhooks.unwrap(
             payload,
             headers=headers,
             key=os.environ["ANTHROPIC_WEBHOOK_SECRET"],
