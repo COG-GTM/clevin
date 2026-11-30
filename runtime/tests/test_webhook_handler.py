@@ -70,3 +70,7 @@ async def test_run_started_event_drains_queue(
 
     drain.assert_awaited_once_with("environment_test")
     assert response["status"] == "ok"
+
+
+def test_webhook_client_is_reused() -> None:
+    assert handler._webhook_client() is handler._webhook_client()
